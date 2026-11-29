@@ -646,48 +646,95 @@ def display_value(value, default="-"):
     return value
 
 
+
 # =====================================================
-# 4. DATA SENSOR IoT LOKAL
+# 4. DATA SENSOR IoT LOKAL - THINGSPEAK
 # =====================================================
 
-sensor = {
-    "Kecepatan Angin": {
-        "icon": "🌬️",
-        "value": "-",
-        "unit": "m/s",
-        "device": "Anemometer"
-    },
-    "Suhu Udara": {
-        "icon": "🌡️",
-        "value": "-",
-        "unit": "°C",
-        "device": "BME280"
-    },
-    "Kelembapan Udara": {
-        "icon": "💧",
-        "value": "-",
-        "unit": "%",
-        "device": "BME280"
-    },
-    "Tekanan Udara": {
-        "icon": "🧭",
-        "value": "-",
-        "unit": "hPa",
-        "device": "BME280"
-    },
-    "Curah Hujan": {
-        "icon": "🌧️",
-        "value": "-",
-        "unit": "mm",
-        "device": "Ombrometer (Tipping Bucket)"
-    },
-    "Total Tip Ombro": {
-        "icon": "💦",
-        "value": "-",
-        "unit": "kali",
-        "device": "Ombrometer (Tipping Bucket)"
+@st.cache_data(ttl=20, show_spinner=False)
+def get_thingspeak():
+
+    try:
+        channel_id = st.secrets["THINGSPEAK_CHANNEL_ID"]
+        read_api_key = st.secrets["THINGSPEAK_READ_API_KEY"]
+
+        url = (
+            f"https://api.thingspeak.com/channels/"
+            f"{channel_id}/feeds/last.json"
+        )
+
+        response = requests.get(
+            url,
+            params={"api_key": read_api_key},
+            timeout=10
+        )
+
+        response.raise_for_status()
+
+        data = response.json()
+
+        if not isinstance(data, dict) or not data.get("created_at"):
+            return {}, None, "Data sensor belum tersedia."
+
+        waktu_data = datetime.fromisoformat(
+            data["created_at"].replace("Z", "+00:00")
+        ).astimezone(ZoneInfo(TZ))
+
+        return data, waktu_data, None
+
+    except Exception:
+        return {}, None, "Koneksi ThingSpeak belum berhasil."
+
+
+def format_sensor(value, decimals=2):
+
+    try:
+        return f"{float(value):.{decimals}f}"
+
+    except (ValueError, TypeError):
+        return "-"
+
+
+def get_sensor_values(data):
+
+    return {
+        "Kecepatan Angin": {
+            "icon": "🌬️",
+            "value": format_sensor(data.get("field5"), 3),
+            "unit": "m/s",
+            "device": "Anemometer"
+        },
+        "Suhu Udara": {
+            "icon": "🌡️",
+            "value": format_sensor(data.get("field1")),
+            "unit": "°C",
+            "device": "BME280"
+        },
+        "Kelembapan Udara": {
+            "icon": "💧",
+            "value": format_sensor(data.get("field2")),
+            "unit": "%",
+            "device": "BME280"
+        },
+        "Tekanan Udara": {
+            "icon": "🧭",
+            "value": format_sensor(data.get("field3")),
+            "unit": "hPa",
+            "device": "BME280"
+        },
+        "Curah Hujan": {
+            "icon": "🌧️",
+            "value": format_sensor(data.get("field4")),
+            "unit": "mm",
+            "device": "Ombrometer (Tipping Bucket)"
+        },
+        "Total Tip Ombro": {
+            "icon": "💦",
+            "value": format_sensor(data.get("field6"), 0),
+            "unit": "kali",
+            "device": "Ombrometer (Tipping Bucket)"
+        }
     }
-}
 
 
 # =====================================================
@@ -898,8 +945,11 @@ refresh_col1, refresh_col2 = st.columns([4, 1])
 
 with refresh_col2:
     if st.button("🔄 REFRESH DATA", use_container_width=True):
+
+        get_thingspeak.clear()
         get_bmkg.clear()
         get_online_weather.clear()
+
         st.rerun()
 
 
@@ -936,42 +986,97 @@ except Exception:
     online_error = "Tidak dapat terhubung ke Open-Meteo."
 
 
+#
 # =====================================================
-# 11. LOCAL IoT MONITORING
+# 11. LOCAL IoT MONITORING - REAL TIME
 # =====================================================
 
-with st.container(key="iot-card"):
+@st.fragment(run_every="20s")
+def show_local_iot():
 
-    monitoring_header(
-        "🌱 IoT LOKAL",
-        "Pemantauan kondisi lingkungan melalui sensor IoT lokal",
-        "iot-header"
-    )
+    thingspeak_data, waktu_data, error = get_thingspeak()
 
-    show_status(
-        "ESP32 BELUM TERHUBUNG",
-        "status-simulated"
-    )
+    sensor = get_sensor_values(thingspeak_data)
 
-    cols = st.columns(3, gap="medium")
+    with st.container(key="iot-card"):
 
-    for i, (name, data) in enumerate(sensor.items()):
-        with cols[i % 3]:
-            sensor_card(
-                data["icon"],
-                name,
-                data["value"],
-                data["unit"],
-                data["device"]
+        monitoring_header(
+            "🌱 IoT LOKAL",
+            "Pemantauan kondisi cuaca melalui perangkat AWS ESP32 dan ThingSpeak",
+            "iot-header"
+        )
+
+        if thingspeak_data and waktu_data:
+
+            waktu_sekarang = datetime.now(ZoneInfo(TZ))
+
+            selisih = (
+                waktu_sekarang - waktu_data
+            ).total_seconds()
+
+            if selisih <= 60:
+
+                show_status(
+                    "ESP32 ONLINE - DATA AKTUAL",
+                    "status-success"
+                )
+
+            else:
+
+                show_status(
+                    "ESP32 OFFLINE - DATA TERAKHIR",
+                    "status-error"
+                )
+
+            st.caption(
+                "Pembaruan data terakhir: "
+                + waktu_data.strftime(
+                    "%d-%m-%Y | %H:%M:%S WIB"
+                )
             )
 
-    st.markdown("""
-    <div class="notice-box">
-        ℹ️ <b>Informasi:</b> Data Local IoT belum tersedia.
-        Nilai aktual akan ditampilkan setelah perangkat
-        ESP32 terhubung dengan dashboard.
-    </div>
-    """, unsafe_allow_html=True)
+        else:
+
+            show_status(
+                "ESP32 BELUM TERHUBUNG",
+                "status-error"
+            )
+
+        cols = st.columns(3, gap="medium")
+
+        for i, (name, data) in enumerate(sensor.items()):
+
+            with cols[i % 3]:
+
+                sensor_card(
+                    data["icon"],
+                    name,
+                    data["value"],
+                    data["unit"],
+                    data["device"]
+                )
+
+        if error:
+
+            st.markdown(f"""
+            <div class="notice-box">
+                ⚠️ <b>Informasi:</b> {error}
+            </div>
+            """, unsafe_allow_html=True)
+
+        else:
+
+            st.markdown("""
+            <div class="notice-box">
+                ℹ️ <b>Informasi:</b> Data berasal dari
+                pengukuran sensor AWS ESP32 melalui
+                ThingSpeak Cloud. Dashboard diperbarui
+                secara otomatis setiap 20 detik.
+            </div>
+            """, unsafe_allow_html=True)
+
+
+show_local_iot()
 
 
 # =====================================================

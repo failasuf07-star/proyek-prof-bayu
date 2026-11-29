@@ -14,13 +14,13 @@ except ImportError:
 # 1. KONFIGURASI WIFI DAN THINGSPEAK
 # ==========================================
 
-SSID = "FAMILY 5"
+SSID = "Family 5"
 PASSWORD = "5limaanggota"
 
 CHANNEL_ID = 3601639
-WRITE_API_KEY = "LTQ7CM"
+WRITE_API_KEY = "LTQ7CMLPTNPA81QQ"
 
-THINGSPEAK_URL = "LTQ7CMLPTNPA81QQ"
+THINGSPEAK_URL = "https://api.thingspeak.com/update"
 
 INTERVAL_SENSOR = 1000
 INTERVAL_KIRIM = 20000
