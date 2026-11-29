@@ -651,41 +651,41 @@ def display_value(value, default="-"):
 # =====================================================
 
 sensor = {
+    "Kecepatan Angin": {
+        "icon": "🌬️",
+        "value": "-",
+        "unit": "m/s",
+        "device": "Anemometer"
+    },
     "Suhu Udara": {
         "icon": "🌡️",
-        "value": 28.5,
+        "value": "-",
         "unit": "°C",
-        "device": "DHT22"
+        "device": "BME280"
     },
     "Kelembapan Udara": {
         "icon": "💧",
-        "value": 75,
+        "value": "-",
         "unit": "%",
-        "device": "DHT22"
+        "device": "BME280"
     },
-    "Intensitas Cahaya": {
-        "icon": "☀️",
-        "value": 850,
-        "unit": "Lux",
-        "device": "BH1750"
-    },
-    "Kelembapan Tanah": {
-        "icon": "🌱",
-        "value": 65,
-        "unit": "%",
-        "device": "Soil Moisture Sensor"
+    "Tekanan Udara": {
+        "icon": "🧭",
+        "value": "-",
+        "unit": "hPa",
+        "device": "BME280"
     },
     "Curah Hujan": {
         "icon": "🌧️",
-        "value": 12,
+        "value": "-",
         "unit": "mm",
-        "device": "Tipping Bucket Rain Gauge"
+        "device": "Ombrometer (Tipping Bucket)"
     },
-    "Kecepatan Angin": {
-        "icon": "🌬️",
-        "value": 8,
-        "unit": "km/jam",
-        "device": "Anemometer"
+    "Total Tip Ombro": {
+        "icon": "💦",
+        "value": "-",
+        "unit": "kali",
+        "device": "Ombrometer (Tipping Bucket)"
     }
 }
 
@@ -949,7 +949,7 @@ with st.container(key="iot-card"):
     )
 
     show_status(
-        "DATA SIMULASI - ESP32 BELUM TERHUBUNG",
+        "ESP32 BELUM TERHUBUNG",
         "status-simulated"
     )
 
@@ -967,8 +967,8 @@ with st.container(key="iot-card"):
 
     st.markdown("""
     <div class="notice-box">
-        ℹ️ <b>Informasi:</b> Data Local IoT saat ini masih berupa
-        simulasi. Nilai aktual akan ditampilkan setelah perangkat
+        ℹ️ <b>Informasi:</b> Data Local IoT belum tersedia.
+        Nilai aktual akan ditampilkan setelah perangkat
         ESP32 terhubung dengan dashboard.
     </div>
     """, unsafe_allow_html=True)
@@ -1195,10 +1195,8 @@ with st.container(border=True):
 
         st.markdown("""
         - **ESP32** — Mikrokontroler
-        - **DHT22** — Suhu dan kelembapan udara
-        - **BH1750** — Intensitas cahaya
-        - **Soil Moisture** — Kelembapan tanah
-        - **Tipping Bucket** — Curah hujan
+        - **BME280** — Suhu, kelembapan, dan tekanan udara
+        - **Ombrometer (Tipping Bucket)** — Curah hujan dan total tip
         - **Anemometer** — Kecepatan angin
         """)
 
