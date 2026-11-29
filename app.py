@@ -2,8 +2,16 @@
 import streamlit as st
 import requests
 import base64
+from html import escape
+import csv
+import math
+import time
+import threading
+from collections import deque
+import pandas as pd
+import altair as alt
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 
@@ -34,6 +42,12 @@ st.markdown("""
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
 
 /* GLOBAL */
+[data-testid="stRadio"] label,
+[data-testid="stRadio"] label p,
+[data-testid="stWidgetLabel"] p {
+    color: #26382d !important;
+}
+
 
 html, body, [class*="css"] {
     font-family: 'Inter', sans-serif !important;
@@ -117,6 +131,7 @@ h1, h2, h3, h4, h5 {
 /* Masing-masing container mempunyai class unik */
 
 .st-key-iot-card,
+.st-key-history-card,
 .st-key-bmkg-card,
 .st-key-openmeteo-card {
     background: #ffffff !important;
@@ -517,11 +532,75 @@ h1, h2, h3, h4, h5 {
     }
 
     .st-key-iot-card,
+    .st-key-history-card,
     .st-key-bmkg-card,
     .st-key-openmeteo-card {
         padding: 13px !important;
         border-radius: 17px !important;
     }
+}
+
+
+/* Tiga panel utama, masing-masing 2 kolom x 3 baris. */
+.st-key-weather-comparison [data-testid="stHorizontalBlock"] {
+    align-items: stretch !important;
+    gap: 12px !important;
+}
+.st-key-weather-comparison [data-testid="stColumn"] { min-width: 0 !important; }
+.st-key-iot-card, .st-key-bmkg-card, .st-key-openmeteo-card {
+    padding: 10px !important;
+    margin: 0 !important;
+    border-radius: 15px !important;
+    animation: none !important;
+    box-shadow: 0 5px 18px rgba(30,75,48,0.07) !important;
+}
+.aws-source-header {
+    padding: 12px 13px; border-radius: 10px; min-height: 86px;
+    box-sizing: border-box; color: white !important;
+    display: flex; flex-direction: column; justify-content: center;
+}
+.aws-source-header h3 {
+    color: white !important; font-size: 16px !important;
+    line-height: 1.25 !important; margin: 0 !important;
+    padding: 0 !important; letter-spacing: -0.2px;
+}
+.aws-source-header p {
+    font-size: 11px !important; color: #eef7f2 !important;
+    line-height: 1.35 !important; margin: 5px 0 0 !important;
+}
+.aws-source-status { min-height: 62px; padding: 8px 1px 6px; box-sizing: border-box; }
+.aws-source-status .status-badge { margin: 0 0 4px !important; padding: 5px 8px !important; line-height: 1.4; font-size: 10px !important; }
+.aws-source-status small { display:block; font-size: 10px; color: #52685a; overflow-wrap: anywhere; }
+.aws-source-metrics {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: minmax(96px, auto);
+    gap: 7px;
+    align-items: stretch;
+}
+.aws-metric {
+    min-width: 0; min-height: 96px; padding: 8px 9px; box-sizing: border-box;
+    border: 1px solid #e2ece5; border-left: 3px solid var(--source-accent);
+    background: #ffffff; border-radius: 9px;
+    display: flex; flex-direction: column; align-items: flex-start;
+    gap: 4px; justify-content: flex-start;
+}
+.aws-metric > div:last-child { min-width: 0; width: 100%; }
+.aws-metric-icon { font-size: 17px; line-height: 1.15; }
+.aws-metric-name { color: #52685a; font-size: 11px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.aws-metric-value { color: #174c30; font-size: 19px; font-weight: 800; letter-spacing: -.35px; line-height: 1.2; margin: 4px 0 2px; overflow-wrap:anywhere; }
+.aws-metric-value.is-text { font-size: 13px; letter-spacing: 0; }
+.aws-metric-value span { color: #4b7659; font-size: 10px; font-weight: 600; letter-spacing:0; }
+.aws-metric-source { font-size: 9px; color: #66796c; line-height: 1.3; overflow-wrap:anywhere; }
+.aws-source-note { font-size: 10px; line-height: 1.5; color: #52685a; padding: 8px 2px 2px; overflow-wrap: anywhere; }
+.st-key-history-card { margin-top: 24px !important; }
+[data-testid="stCaptionContainer"] { color: #52685a !important; }
+[data-testid="stToggle"] label p, [data-testid="stCheckbox"] label p { color: #26382d !important; }
+@media(max-width: 1050px) {
+    .st-key-weather-comparison [data-testid="stHorizontalBlock"] { flex-wrap: wrap !important; }
+    .st-key-weather-comparison [data-testid="stColumn"] { flex: 1 1 100% !important; width: 100% !important; }
+    .aws-source-header { min-height: 0; }
+    .aws-source-status { min-height: 0; }
 }
 
 </style>
@@ -650,44 +729,371 @@ def display_value(value, default="-"):
 # 4. DATA SENSOR IoT LOKAL
 # =====================================================
 
-sensor = {
-    "Suhu Udara": {
-        "icon": "🌡️",
-        "value": 28.5,
-        "unit": "°C",
-        "device": "DHT22"
-    },
-    "Kelembapan Udara": {
-        "icon": "💧",
-        "value": 75,
-        "unit": "%",
-        "device": "DHT22"
-    },
-    "Intensitas Cahaya": {
-        "icon": "☀️",
-        "value": 850,
-        "unit": "Lux",
-        "device": "BH1750"
-    },
-    "Kelembapan Tanah": {
-        "icon": "🌱",
-        "value": 65,
-        "unit": "%",
-        "device": "Soil Moisture Sensor"
-    },
-    "Curah Hujan": {
-        "icon": "🌧️",
-        "value": 12,
-        "unit": "mm",
-        "device": "Tipping Bucket Rain Gauge"
-    },
-    "Kecepatan Angin": {
-        "icon": "🌬️",
-        "value": 8,
-        "unit": "km/jam",
-        "device": "Anemometer"
-    }
+# API ESP32 pada jaringan Access Point
+ESP32_URL = "http://192.168.4.1/data"
+
+def get_local_sensor():
+    with requests.Session() as session:
+        session.trust_env = False  # jangan gunakan proxy untuk IP lokal
+        response = session.get(ESP32_URL, timeout=0.8)
+        response.raise_for_status()
+        data = response.json()
+    if not isinstance(data, dict):
+        raise ValueError("Format data ESP32 tidak valid")
+    required = ("suhu", "kelembapan", "tekanan", "angin",
+                "curah_hujan", "total_tip")
+    if not all(key in data for key in required):
+        raise ValueError("Parameter ESP32 belum lengkap")
+    for key in required:
+        if data[key] is not None and not isinstance(data[key], (int, float)):
+            raise ValueError("Nilai sensor bukan angka")
+    return data
+
+
+# =====================================================
+# 4A. PENYIMPANAN DATA PENGAMATAN (LAPTOP)
+# =====================================================
+
+LOG_PATH = Path(__file__).resolve().parent / "data_pengamatan_aws.csv"
+LOG_FIELDS = ["waktu_wib", "suhu", "kelembapan", "tekanan", "angin",
+              "curah_hujan", "total_tip", "rpm", "tip_baru",
+              "hujan_interval", "durasi"]
+MAX_HISTORY = 900
+
+# Grafik bergerak mengikuti jam laptop dalam WIB. Semua mode tetap
+# menerima dan merekam data mentah setiap ~1 detik.
+MODES = {
+    "Per Detik": ("second", 60, "%H:%M:%S", "60 detik terakhir"),
+    "Per Menit": ("minute", 60, "%H:%M", "60 menit terakhir"),
+    "Per Jam": ("hour", 24, "%d/%m %H:%M", "24 jam kalender terakhir"),
+    "Per Hari": ("day", 30, "%d/%m", "30 hari kalender terakhir"),
+    "Per Bulan": ("month", 12, "%m/%Y", "12 bulan kalender terakhir"),
 }
+MEASUREMENTS = ("suhu", "kelembapan", "tekanan", "angin")
+COUNTERS = ("curah_hujan", "total_tip")
+
+
+def bucket_start(dt, mode):
+    if mode == "second":
+        return dt.replace(microsecond=0)
+    if mode == "minute":
+        return dt.replace(second=0, microsecond=0)
+    if mode == "hour":
+        return dt.replace(minute=0, second=0, microsecond=0)
+    if mode == "day":
+        return dt.replace(hour=0, minute=0, second=0, microsecond=0)
+    return dt.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+
+def shift_bucket(dt, mode, n):
+    if mode == "month":
+        number = dt.year * 12 + dt.month - 1 + n
+        year, month = divmod(number, 12)
+        return dt.replace(year=year, month=month + 1, day=1)
+    return dt + timedelta(**{mode + "s": n})
+
+
+def number_or_none(value):
+    try:
+        value = float(value)
+        return value if math.isfinite(value) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def add_rollup(state, row):
+    try:
+        dt = datetime.fromisoformat(str(row["waktu_wib"]))
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(ZoneInfo(TZ)).replace(tzinfo=None)
+    except (KeyError, ValueError, TypeError):
+        return
+    values = {key: number_or_none(row.get(key)) for key in MEASUREMENTS + COUNTERS}
+    # Simpan perubahan penghitung, bukan menjumlahkan nilai kumulatif.
+    # Bila putus koneksi atau penghitung reset, waktu hujan tidak diketahui.
+    previous = state["previous"]
+    deltas = {}
+    for key in COUNTERS:
+        old = previous[1].get(key) if previous else None
+        new = values[key]
+        continuous = previous and 0 < (dt - previous[0]).total_seconds() <= 5
+        deltas[key] = new - old if continuous and old is not None and new is not None and new >= old else None
+    state["previous"] = (dt, values)
+
+    for mode, limit, _, _ in MODES.values():
+        start = bucket_start(dt, mode)
+        bins = state["rollups"][mode]
+        # Hanya simpan jendela terbaru (+2 slot) agar RAM tetap terbatas.
+        if bins and start < min(bins) and len(bins) >= limit + 2:
+            continue
+        agg = bins.setdefault(start, {"samples": 0, "sum": {}, "count": {},
+                                      "last": {}, "delta": {}, "delta_count": {},
+                                      "latest": dt})
+        agg["samples"] += 1
+        for key in MEASUREMENTS:
+            val = values[key]
+            if val is not None:
+                agg["sum"][key] = agg["sum"].get(key, 0.0) + val
+                agg["count"][key] = agg["count"].get(key, 0) + 1
+        for key in COUNTERS:
+            if dt >= agg["latest"] and values[key] is not None:
+                agg["last"][key] = values[key]
+            if deltas[key] is not None:
+                agg["delta"][key] = agg["delta"].get(key, 0.0) + deltas[key]
+                agg["delta_count"][key] = agg["delta_count"].get(key, 0) + 1
+        agg["latest"] = max(dt, agg["latest"])
+        while len(bins) > limit + 2:
+            del bins[min(bins)]
+
+
+@st.cache_resource
+def log_state():
+    # Membangun agregat dari seluruh CSV sekali saat aplikasi dimulai.
+    # Format CSV versi sebelumnya tetap kompatibel, tidak ditimpa.
+    state = {"lock": threading.Lock(), "history": deque(maxlen=MAX_HISTORY),
+             "last": None, "previous": None,
+             "rollups": {mode: {} for mode, _, _, _ in MODES.values()}}
+    if LOG_PATH.exists() and LOG_PATH.stat().st_size:
+        with LOG_PATH.open("r", encoding="utf-8", newline="") as f:
+            reader = csv.DictReader(f)
+            if reader.fieldnames != LOG_FIELDS:
+                raise ValueError("Header CSV berbeda. Cadangkan/ubah nama CSV lama.")
+            for row in reader:
+                if row.get("waktu_wib"):
+                    state["history"].append(row)
+                    add_rollup(state, row)
+    return state
+
+
+def record_sample(data, received, state):
+    with state["lock"]:
+        now_mono = time.monotonic()
+        # Hanya satu worker mencatat data; tidak bergantung pada jumlah tab.
+        row = {"waktu_wib": received.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]}
+        for key in LOG_FIELDS[1:]:
+            v = data.get(key)
+            row[key] = v if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
+        new_file = not LOG_PATH.exists() or LOG_PATH.stat().st_size == 0
+        with LOG_PATH.open("a", encoding="utf-8", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=LOG_FIELDS)
+            if new_file:
+                writer.writeheader()
+            writer.writerow(row)
+        state["history"].append(row)
+        add_rollup(state, row)
+        state["last"] = now_mono
+
+
+# Pengambilan API dan pencatatan berjalan terpisah dari render Streamlit.
+# Tidak memanggil fungsi st.* dari thread worker.
+POLL_INTERVAL = 1.0
+
+
+def collect_loop(state, stop_event):
+    deadline = time.monotonic()
+    while not stop_event.is_set():
+        if stop_event.wait(max(0.0, deadline - time.monotonic())):
+            break
+        data = None
+        received = None
+        error = None
+        log_error = None
+        try:
+            data = get_local_sensor()
+            received = datetime.now(ZoneInfo(TZ))
+            try:
+                record_sample(data, received, state)
+            except Exception as e:
+                log_error = str(e)
+        except Exception as e:
+            error = str(e)
+        with state["lock"]:
+            state["live"] = (data, received, error, log_error)
+        deadline += POLL_INTERVAL
+        # Jangan mengejar slot terlewat dengan permintaan bertubi-tubi.
+        now_mono = time.monotonic()
+        if deadline < now_mono:
+            deadline += (math.floor((now_mono - deadline) / POLL_INTERVAL) + 1) * POLL_INTERVAL
+
+
+@st.cache_resource
+def start_collector():
+    state = log_state()
+    stop_event = threading.Event()
+    with state["lock"]:
+        state["live"] = (None, None, None, None)
+    worker = threading.Thread(target=collect_loop, args=(state, stop_event),
+                              name="AWS-collector", daemon=True)
+    worker.start()
+    return state, stop_event, worker
+
+
+def bridge_points(source, max_gap=3):
+    # Hanya hubungkan sampel aktual yang dipisahkan 1–2 slot kosong.
+    # Tidak membuat nilai baru, tidak mengisi CSV, tidak mengubah agregat.
+    valid = source.sort_values("slot")
+    pairs = []
+    for i in range(1, len(valid)):
+        left, right = valid.iloc[i-1], valid.iloc[i]
+        if 1 < int(right["slot"] - left["slot"]) <= max_gap:
+            pair = valid.iloc[i-1:i+1].copy()
+            pair["bridge"] = str(i)
+            pairs.append(pair)
+    if pairs:
+        return pd.concat(pairs, ignore_index=True)
+    return valid.iloc[:0].assign(bridge="")
+
+
+def chart_frame(state, now, mode, limit, period_rain=False):
+    end = bucket_start(now, mode)
+    starts = [shift_bucket(end, mode, i) for i in range(1-limit, 1)]
+    rows = []
+    for start in starts:
+        agg = state["rollups"][mode].get(start, {})
+        row = {"waktu": start, "samples": agg.get("samples", 0)}
+        for key in MEASUREMENTS:
+            count = agg.get("count", {}).get(key, 0)
+            row[key] = agg["sum"][key] / count if count else None
+        for key in COUNTERS:
+            row[key] = (agg.get("delta", {}).get(key) if period_rain
+                        else agg.get("last", {}).get(key))
+        rows.append(row)
+    frame = pd.DataFrame(rows)
+    # Jam dinding WIB (tanpa konversi browser). Label sumbu menggunakan
+    # kategori terurut, sehingga setiap periode mempunyai posisi sendiri.
+    frame["waktu"] = pd.to_datetime(frame["waktu"])
+    return frame
+
+
+def show_history():
+    with st.container(key="history-card"):
+        monitoring_header(
+            "📈 GRAFIK PENGAMATAN AWS LOKAL",
+            "Grafik bergerak mengikuti waktu sekarang • WIB • data asli ESP32",
+            "iot-header"
+        )
+        now = datetime.now(ZoneInfo(TZ)).replace(tzinfo=None)
+        st.markdown("**Waktu sekarang: " + now.strftime("%d-%m-%Y | %H:%M:%S WIB") + "**")
+        selected = st.radio("Mode grafik", list(MODES), horizontal=True, key="aws_time_mode")
+        mode, limit, axis_format, window_label = MODES[selected]
+        rain_mode = st.radio("Tampilan hujan dan tip", ["Per periode", "Kumulatif ESP32"],
+                             horizontal=True, key="aws_rain_mode")
+        period_rain = rain_mode == "Per periode"
+        try:
+            state = log_state()
+            with state["lock"]:
+                frame = chart_frame(state, now, mode, limit, period_rain)
+                rows = list(state["history"])[-20:]
+        except (OSError, ValueError) as e:
+            st.warning("Riwayat tidak bisa dibuka: " + str(e))
+            return
+
+        st.caption(window_label + " • grafik diperbarui sekitar 1 detik • periode terakhir masih berjalan")
+        axis_labels = frame["waktu"].dt.strftime(axis_format).tolist()
+        tick_indices = sorted({round(i * (len(axis_labels) - 1) / 4) for i in range(5)})
+        tick_labels = [axis_labels[i] for i in tick_indices]
+        charts = [
+            ("suhu", "Suhu Udara (°C)", "#d98733", False),
+            ("kelembapan", "Kelembapan Udara (%)", "#3988bd", False),
+            ("tekanan", "Tekanan Udara (hPa)", "#7353a6", False),
+            ("angin", "Kecepatan Angin (m/s)", "#29945e", False),
+            ("curah_hujan", "Curah Hujan " + ("per Periode" if period_rain else "Kumulatif") + " (mm)", "#3988bd", period_rain),
+            ("total_tip", ("Tip per Periode" if period_rain else "Total Tip ESP32") + " (kali)", "#29945e", period_rain),
+        ]
+        cols = st.columns(2, gap="medium")
+        for i, (key, label, color, bars) in enumerate(charts):
+            with cols[i % 2]:
+                st.markdown("**" + label + "**")
+                source = frame[["waktu", key, "samples"]].copy()
+                source["axis_wib"] = axis_labels
+                source["label_wib"] = source["waktu"].dt.strftime("%d/%m/%Y %H:%M:%S")
+                source["slot"] = range(len(source))
+                # Kelompok baru setelah celah tanpa data. Jangan menarik
+                # garis melintasi periode pengamatan yang hilang.
+                source["segment"] = source[key].isna().cumsum()
+                source = source.loc[source[key].notna(),
+                                    ["axis_wib", "label_wib", "slot", "segment", key, "samples"]].copy()
+                zero_based = key in ("angin", "curah_hujan", "total_tip")
+                if zero_based and (source.empty or source[key].max() <= 0):
+                    y_scale = alt.Scale(domain=[0, 1], nice=False)
+                else:
+                    y_scale = alt.Scale(zero=zero_based)
+                y_axis = alt.Axis(format="~f", tickCount=4, tickMinStep=1) if key == "total_tip" else alt.Axis(format="~f", tickCount=5)
+                base = alt.Chart(source).encode(
+                    x=alt.X("axis_wib:O", title="Waktu (WIB)",
+                            sort=axis_labels,
+                            scale=alt.Scale(domain=axis_labels),
+                            axis=alt.Axis(values=tick_labels, labelAngle=0,
+                                          labelOverlap=False, labelLimit=100)),
+                    y=alt.Y(key+":Q", title=None, scale=y_scale, axis=y_axis),
+                    tooltip=[alt.Tooltip("label_wib:N", title="Periode mulai (WIB)"),
+                             alt.Tooltip(key+":Q", title=label, format=".3f"),
+                             alt.Tooltip("samples:Q", title="Jumlah sampel", format="d")]
+                )
+                if bars:
+                    # Titik nol membuat periode kering tetap terlihat,
+                    # tanpa mengisi periode yang tidak memiliki pengamatan.
+                    graph = base.mark_bar(color=color, opacity=0.85) + base.transform_filter(alt.datum[key] == 0).mark_point(color=color, filled=True, size=28)
+                else:
+                    line = base.mark_line(color=color, strokeWidth=2).encode(
+                        detail=alt.Detail("segment:N"), order=alt.Order("slot:Q"))
+                    points = base.mark_point(color=color, filled=True, size=25)
+                    graph = line + points
+                    if mode == "second":
+                        bridges = bridge_points(source)
+                        if not bridges.empty:
+                            dashed = (alt.Chart(bridges).mark_line(
+                                color=color, strokeWidth=1.5, strokeDash=[4, 3], opacity=0.75
+                            ).encode(
+                                x=base.encoding.x, y=base.encoding.y,
+                                detail=alt.Detail("bridge:N"), order=alt.Order("slot:Q")
+                            ))
+                            graph = dashed + line + points
+                graph = (graph.properties(height=225)
+                         .configure(background="#ffffff")
+                         .configure_view(stroke=None, fill="#ffffff")
+                         .configure_axis(labelColor="#52685a", titleColor="#193d2b",
+                                         domainColor="#bccdc0", tickColor="#bccdc0",
+                                         gridColor="#e4eee6", labelFontSize=10,
+                                         titleFontSize=12, titlePadding=12))
+                # Jangan gunakan tema gelap Streamlit pada grafik ini.
+                st.altair_chart(graph, use_container_width=True, theme=None)
+                if source.empty:
+                    st.caption("Belum ada data valid pada jendela waktu ini.")
+        st.caption(f"{int((frame['samples'] > 0).sum())}/{limit} periode memiliki data; "
+                   f"{int(frame['samples'].sum())} sampel tercatat dalam jendela ini. "
+                   "Suhu, RH, tekanan dan angin menggunakan rata-rata sampel valid per periode.")
+        if mode == "second":
+            st.caption("Garis putus-putus tipis menghubungkan dua sampel aktual jika hanya 1–2 detik tidak tercatat. "
+                       "Jeda lebih panjang tetap kosong; tidak ada data buatan. Grafik batang hujan/tip tidak diisi otomatis.")
+        if period_rain:
+            st.caption("Hujan dan tip per periode dihitung dari kenaikan penghitung ESP32 "
+                       "antar sampel berurutan (jeda maksimum 5 detik). Kenaikan ditempatkan pada "
+                       "waktu penerimaan sampel terakhir. Jeda lebih lama dan penurunan karena reset "
+                       "tidak dihitung; periode tanpa delta valid dibiarkan kosong. Nilai ini merupakan "
+                       "akumulasi teramati, bukan total hujan lengkap jika pencatatan terputus.")
+        else:
+            st.caption("Grafik kumulatif menggunakan nilai terakhir tiap periode, bukan jumlah. "
+                       "Penghitung ESP32 dapat kembali nol ketika program di-reset.")
+        if rows:
+            with st.expander("Lihat tabel pengamatan terakhir"):
+                st.dataframe(pd.DataFrame(rows).iloc[::-1], hide_index=True, use_container_width=True)
+        st.caption("File otomatis: data_pengamatan_aws.csv (folder dashboard). "
+                   "Pencatatan berlangsung selama proses Streamlit aktif (meski tab ditutup) dan API dapat diakses. "
+                   "Data lama tetap tersimpan setelah program ditutup.")
+        if st.button("Siapkan / perbarui file CSV", key="aws_prepare_csv"):
+            try:
+                with state["lock"]:
+                    st.session_state["aws_csv_snapshot"] = LOG_PATH.read_bytes()
+                st.session_state["aws_csv_time"] = datetime.now(ZoneInfo(TZ)).strftime("%d-%m-%Y %H:%M:%S WIB")
+            except OSError as e:
+                st.warning("CSV belum tersedia: " + str(e))
+        if "aws_csv_snapshot" in st.session_state:
+            st.download_button("⬇️ Unduh data CSV (bisa dibuka di Excel)",
+                               data=st.session_state["aws_csv_snapshot"],
+                               file_name="data_pengamatan_aws.csv", mime="text/csv",
+                               key="aws_download_csv")
+            st.caption("Snapshot dibuat: " + st.session_state["aws_csv_time"])
 
 
 # =====================================================
@@ -885,7 +1291,7 @@ st.markdown(f"""
     <h1>🌿 SISTEM PEMANTAUAN CUACA</h1>
     <p>Integrated IoT Sensor & Weather Information Dashboard</p>
     <p>📍 Sumbersari, Kecamatan Sumbersari, Jember, Jawa Timur</p>
-    <p>🕒 {now.strftime("%d %B %Y | %H:%M:%S WIB")}</p>
+    <p>🕒 Waktu aktual WIB tersedia pada grafik pengamatan</p>
 </div>
 """, unsafe_allow_html=True)
 
@@ -907,266 +1313,234 @@ with refresh_col2:
 # 10. PENGAMBILAN DATA ONLINE
 # =====================================================
 
+# Mulai kolektor sebelum akses API cuaca online agar tidak ikut terhambat.
 try:
-    bmkg_data, bmkg_forecasts = get_bmkg()
+    start_collector()
+except (OSError, ValueError) as e:
+    st.warning("Kolektor belum dapat dimulai: " + str(e))
 
-    if bmkg_data and not bmkg_data.get("_error"):
-        bmkg_current = nearest_forecast(bmkg_forecasts)
-        bmkg_error = None
-    else:
+online_enabled = st.toggle(
+    "Aktifkan BMKG dan Open-Meteo (memerlukan internet)",
+    value=False,
+    help="Nonaktifkan saat laptop hanya tersambung ke WiFi AWS_ESP32."
+)
+
+if online_enabled:
+    try:
+        bmkg_data, bmkg_forecasts = get_bmkg()
+
+        if bmkg_data and not bmkg_data.get("_error"):
+            bmkg_current = nearest_forecast(bmkg_forecasts)
+            bmkg_error = None
+        else:
+            bmkg_current = None
+            bmkg_error = (
+                bmkg_data.get("_error", "Data BMKG tidak tersedia.")
+                if bmkg_data else "Data BMKG tidak tersedia."
+            )
+
+    except Exception:
         bmkg_current = None
-        bmkg_error = (
-            bmkg_data.get("_error", "Data BMKG tidak tersedia.")
-            if bmkg_data else "Data BMKG tidak tersedia."
-        )
+        bmkg_error = "Terjadi kesalahan saat mengambil data BMKG."
 
-except Exception:
+
+    try:
+        online_data = get_online_weather()
+        online_current = online_data.get("current", {})
+        online_error = None
+
+    except Exception:
+        online_data = None
+        online_current = {}
+        online_error = "Tidak dapat terhubung ke Open-Meteo."
+else:
     bmkg_current = None
-    bmkg_error = "Terjadi kesalahan saat mengambil data BMKG."
-
-
-try:
-    online_data = get_online_weather()
-    online_current = online_data.get("current", {})
-    online_error = None
-
-except Exception:
+    bmkg_error = "Mode lokal: BMKG dinonaktifkan."
     online_data = None
     online_current = {}
-    online_error = "Tidak dapat terhubung ke Open-Meteo."
+    online_error = "Mode lokal: Open-Meteo dinonaktifkan."
 
 
 # =====================================================
-# 11. LOCAL IoT MONITORING
+# 11–13. PERBANDINGAN TIGA SUMBER CUACA
 # =====================================================
 
-with st.container(key="iot-card"):
+def text_safe(value):
+    return escape(str(value if value is not None else "–"), quote=True)
 
-    monitoring_header(
-        "🌱 IoT LOKAL",
-        "Pemantauan kondisi lingkungan melalui sensor IoT lokal",
-        "iot-header"
+
+def format_metric(value, digit=2):
+    num = number_or_none(value)
+    return "–" if num is None else f"{num:.{digit}f}"
+
+
+def wind_ms(value):
+    # Kedua API online pada konfigurasi lama menggunakan km/jam.
+    num = number_or_none(value)
+    return "–" if num is None else f"{num / 3.6:.3f}"
+
+
+def forecast_card_time(value):
+    # Tanggal lengkap tetap ditampilkan di status panel BMKG.
+    if not value:
+        return "–"
+    try:
+        dt = datetime.fromisoformat(str(value))
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(ZoneInfo(TZ))
+        return dt.strftime("%d/%m %H:%M")
+    except (ValueError, TypeError):
+        return str(value)
+
+
+def source_panel(title, subtitle, header_class, accent, status, status_type,
+                 stamp, rows, note):
+    # HTML di-escape karena data cuaca berasal dari API eksternal.
+    items = []
+    for icon, name, value, unit, source in rows:
+        val_class = " is-text" if not unit else ""
+        items.append(
+            f'<div class="aws-metric"><div class="aws-metric-icon">{text_safe(icon)}</div>'
+            f'<div><div class="aws-metric-name">{text_safe(name)}</div>'
+            f'<div class="aws-metric-value{val_class}">{text_safe(value)} '
+            f'<span>{text_safe(unit)}</span></div>'
+            f'<div class="aws-metric-source">{text_safe(source)}</div></div></div>'
+        )
+    st.markdown(
+        f'<div class="aws-source-header {header_class}"><h3>{text_safe(title)}</h3>'
+        f'<p>{text_safe(subtitle)}</p></div>'
+        f'<div class="aws-source-status"><div class="status-badge {status_type}">'
+        f'● {text_safe(status)}</div><small>{text_safe(stamp)}</small></div>'
+        f'<div class="aws-source-metrics" style="--source-accent:{accent}">'
+        + ''.join(items) + '</div>'
+        + f'<div class="aws-source-note">{text_safe(note)}</div>',
+        unsafe_allow_html=True
     )
 
-    show_status(
-        "DATA SIMULASI - ESP32 BELUM TERHUBUNG",
-        "status-simulated"
-    )
 
-    cols = st.columns(3, gap="medium")
+@st.fragment(run_every="1s")
+def local_iot():
+    with st.container(key="iot-card"):
+        data = {}
+        status = "MENUNGGU DATA ESP32"
+        status_type = "status-simulated"
+        stamp = "Kolektor sedang mengambil sampel pertama."
+        log_error = None
+        try:
+            state, _, _ = start_collector()
+            with state["lock"]:
+                latest, received, error, log_error = state["live"]
+            if latest is None:
+                if error is not None:
+                    status = "ESP32 BELUM TERHUBUNG"
+                    status_type = "status-error"
+                    stamp = "Periksa WiFi AWS_ESP32 dan main_web.py."
+            elif (datetime.now(ZoneInfo(TZ)) - received).total_seconds() > 3:
+                status = "DATA ESP32 TERLAMBAT"
+                status_type = "status-error"
+                stamp = "Sampel terakhir lebih dari 3 detik."
+            else:
+                data = latest
+                stamp = "Diterima: " + received.strftime("%H:%M:%S WIB")
+                if any(data.get(k) is None for k in ("suhu", "kelembapan", "tekanan")):
+                    status = "BME280 BELUM TERBACA"
+                    status_type = "status-error"
+                else:
+                    status = "ESP32 TERHUBUNG – DATA AKTUAL"
+                    status_type = "status-success"
+        except (OSError, ValueError) as e:
+            status = "KOLEKTOR BELUM AKTIF"
+            status_type = "status-error"
+            stamp = str(e)
 
-    for i, (name, data) in enumerate(sensor.items()):
-        with cols[i % 3]:
-            sensor_card(
-                data["icon"],
-                name,
-                data["value"],
-                data["unit"],
-                data["device"]
-            )
-
-    st.markdown("""
-    <div class="notice-box">
-        ℹ️ <b>Informasi:</b> Data Local IoT saat ini masih berupa
-        simulasi. Nilai aktual akan ditampilkan setelah perangkat
-        ESP32 terhubung dengan dashboard.
-    </div>
-    """, unsafe_allow_html=True)
+        source_panel(
+            "🌱 AWS LOKAL", "Sensor langsung • ESP32", "iot-header", "#29945e",
+            status, status_type, stamp,
+            [
+                ("🌡️", "Suhu Udara", format_metric(data.get("suhu")), "°C", "BME280"),
+                ("💧", "Kelembapan Udara", format_metric(data.get("kelembapan")), "%", "BME280"),
+                ("🧭", "Tekanan Udara", format_metric(data.get("tekanan")), "hPa", "BME280"),
+                ("🌧️", "Curah Hujan Kumulatif", format_metric(data.get("curah_hujan")), "mm", "Tipping Bucket"),
+                ("🌬️", "Kecepatan Angin", format_metric(data.get("angin"), 3), "m/s", "Anemometer"),
+                ("🔢", "Total Tip", format_metric(data.get("total_tip"), 0), "kali", "Tipping Bucket"),
+            ],
+            "Target pembaruan 1 detik. Curah hujan sejak ESP32 dinyalakan; konstanta hujan dan angin perlu divalidasi."
+        )
+        if log_error:
+            st.warning("Sensor terbaca, tetapi CSV gagal disimpan: " + log_error)
 
 
-# =====================================================
-# 12. BMKG WEATHER INFORMATION
-# =====================================================
-
-with st.container(key="bmkg-card"):
-
-    monitoring_header(
-        "🌦️ INFORMASI CUACA BMKG",
-        "Informasi cuaca wilayah Sumbersari, Kabupaten Jember berdasarkan data BMKG",
-        "bmkg-header"
-    )
-
-    if bmkg_current:
-
-        show_status(
-            "DATA BMKG BERHASIL DIMUAT",
-            "status-success"
+def bmkg_panel():
+    with st.container(key="bmkg-card"):
+        b = bmkg_current or {}
+        if bmkg_current:
+            status, kind = "DATA BMKG DIMUAT", "status-success"
+            stamp = "Prakiraan: " + str(b.get("local_datetime", "–")) + " WIB"
+        elif not online_enabled:
+            status, kind = "MODE OFFLINE", "status-simulated"
+            stamp = "Aktifkan sumber online jika ada internet."
+        else:
+            status, kind = "DATA TIDAK TERSEDIA", "status-error"
+            stamp = bmkg_error or "Periksa koneksi internet."
+        source_panel(
+            "🌦️ BMKG", "Prakiraan cuaca • Sumbersari", "bmkg-header", "#2879ad",
+            status, kind, stamp,
+            [
+                ("🌡️", "Suhu Udara", format_metric(b.get("t")), "°C", "BMKG"),
+                ("💧", "Kelembapan Udara", format_metric(b.get("hu")), "%", "BMKG"),
+                ("🌤️", "Kondisi Cuaca", display_value(b.get("weather_desc"), "–"), "", "BMKG"),
+                ("🧭", "Arah Angin", display_value(b.get("wd"), "–"), "", "BMKG"),
+                ("🌬️", "Kecepatan Angin", wind_ms(b.get("ws")), "m/s", "BMKG"),
+                ("🕒", "Waktu Prakiraan", forecast_card_time(b.get("local_datetime")), "", "BMKG"),
+            ],
+            "Data prakiraan, bukan pengukuran sensor lokal. Tidak tersedia tanpa internet."
         )
 
-        bmkg_cols = st.columns(3, gap="medium")
 
-        bmkg_values = [
-            (
-                "🌤️",
-                "Kondisi Cuaca",
-                display_value(bmkg_current.get("weather_desc")),
-                ""
-            ),
-            (
-                "🌡️",
-                "Suhu Udara",
-                display_value(bmkg_current.get("t")),
-                "°C"
-            ),
-            (
-                "💧",
-                "Kelembapan Udara",
-                display_value(bmkg_current.get("hu")),
-                "%"
-            ),
-            (
-                "🌬️",
-                "Kecepatan Angin",
-                display_value(bmkg_current.get("ws")),
-                "km/jam"
-            ),
-            (
-                "🧭",
-                "Arah Angin",
-                display_value(bmkg_current.get("wd")),
-                ""
-            )
-        ]
-
-        for i, (icon, name, value, unit) in enumerate(bmkg_values):
-            with bmkg_cols[i % 3]:
-                weather_card(
-                    icon,
-                    name,
-                    value,
-                    unit,
-                    "#2879ad",
-                    "BMKG"
-                )
-
-        st.caption(
-            "Waktu prakiraan: "
-            + str(bmkg_current.get("local_datetime", "-"))
+def openmeteo_panel():
+    with st.container(key="openmeteo-card"):
+        o = online_current or {}
+        if online_data and o:
+            status, kind = "DATA OPEN-METEO DIMUAT", "status-success"
+            stamp = "Waktu data: " + str(o.get("time", "–")) + " WIB"
+        elif not online_enabled:
+            status, kind = "MODE OFFLINE", "status-simulated"
+            stamp = "Aktifkan sumber online jika ada internet."
+        else:
+            status, kind = "DATA TIDAK TERSEDIA", "status-error"
+            stamp = online_error or "Periksa koneksi internet."
+        source_panel(
+            "📱 APLIKASI CUACA PERANGKAT ELEKTRONIK", "Open-Meteo • Sumbersari", "openmeteo-header", "#7353a6",
+            status, kind, stamp,
+            [
+                ("🌡️", "Suhu Udara", format_metric(o.get("temperature_2m")), "°C", "Open-Meteo"),
+                ("💧", "Kelembapan Udara", format_metric(o.get("relative_humidity_2m")), "%", "Open-Meteo"),
+                ("🌤️", "Kondisi Cuaca", weather_description(o["weather_code"]) if o.get("weather_code") is not None else "–", "", "Open-Meteo"),
+                ("🌧️", "Curah Hujan", format_metric(o.get("precipitation")), "mm", "Open-Meteo"),
+                ("🌬️", "Kecepatan Angin", wind_ms(o.get("wind_speed_10m")), "m/s", "Open-Meteo"),
+                ("🧭", "Arah Angin", format_metric(o.get("wind_direction_10m"), 0), "°", "Open-Meteo"),
+            ],
+            "Informasi cuaca berbasis model. Curah hujan mengikuti interval data API, bukan kumulatif sensor lokal."
         )
 
-    else:
 
-        show_status(
-            "DATA SEMENTARA TIDAK TERSEDIA",
-            "status-error"
-        )
+# Tiga panel berdampingan di desktop. Semua tetap terlihat saat offline.
+with st.container(key="weather-comparison"):
+    st.markdown("### Perbandingan Sumber Data Cuaca")
+    aws_col, bmkg_col, meteo_col = st.columns(3, gap="medium")
+    with aws_col:
+        local_iot()
+    with bmkg_col:
+        bmkg_panel()
+    with meteo_col:
+        openmeteo_panel()
 
-        st.markdown(f"""
-        <div class="error-box">
-            <h4>⚠️ Koneksi BMKG belum berhasil</h4>
-            <div>{bmkg_error or "Data BMKG belum tersedia."}</div>
-            <div style="font-size:13px;margin-top:10px;">
-                Silakan coba perbarui data beberapa saat lagi.
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
+# Grafik dipisahkan dari fragment panel lokal dan mengambil lebar penuh.
+@st.fragment(run_every="1s")
+def history_fragment():
+    show_history()
 
-    st.markdown("""
-    <div class="notice-box">
-        ℹ️ Data BMKG merupakan prakiraan cuaca pada waktu
-        terdekat yang tersedia berdasarkan kode wilayah sumbersari.
-        <br><br>
-        Sumber: <b>BMKG - Badan Meteorologi, Klimatologi,
-        dan Geofisika.</b>
-    </div>
-    """, unsafe_allow_html=True)
-
-
-# =====================================================
-# 13. ELECTRONIC DEVICE WEATHER - OPEN-METEO
-# =====================================================
-
-with st.container(key="openmeteo-card"):
-
-    monitoring_header(
-        "📱 APLIKASI CUACA PERANGKAT ELEKTRONIK",
-        "Informasi cuaca online wilayah Sumbersari, Jember melalui Open-Meteo API",
-        "openmeteo-header"
-    )
-
-    if online_data:
-
-        show_status(
-            "DATA ONLINE BERHASIL DIMUAT",
-            "status-success"
-        )
-
-        online_cols = st.columns(3, gap="medium")
-
-        code = online_current.get("weather_code", -1)
-
-        online_values = [
-            (
-                "🌤️",
-                "Kondisi Cuaca",
-                weather_description(code),
-                ""
-            ),
-            (
-                "🌡️",
-                "Suhu Udara",
-                display_value(online_current.get("temperature_2m")),
-                "°C"
-            ),
-            (
-                "💧",
-                "Kelembapan Udara",
-                display_value(online_current.get("relative_humidity_2m")),
-                "%"
-            ),
-            (
-                "🌧️",
-                "Curah Hujan",
-                display_value(online_current.get("precipitation")),
-                "mm"
-            ),
-            (
-                "🌬️",
-                "Kecepatan Angin",
-                display_value(online_current.get("wind_speed_10m")),
-                "km/jam"
-            ),
-            (
-                "🧭",
-                "Arah Angin",
-                display_value(online_current.get("wind_direction_10m")),
-                "°"
-            )
-        ]
-
-        for i, (icon, name, value, unit) in enumerate(online_values):
-            with online_cols[i % 3]:
-                weather_card(
-                    icon,
-                    name,
-                    value,
-                    unit,
-                    "#7353a6",
-                    "Open-Meteo"
-                )
-
-        st.caption(
-            "Waktu data: "
-            + str(online_current.get("time", "-"))
-        )
-
-    else:
-
-        show_status(
-            "DATA ONLINE TIDAK TERSEDIA",
-            "status-error"
-        )
-
-        st.warning(
-            online_error or "Data Open-Meteo belum tersedia."
-        )
-
-    st.markdown("""
-    <div class="notice-box">
-        ℹ️ Open-Meteo menyediakan informasi cuaca berbasis model
-        untuk wilayah Sumbersari, Jember. 
-    </div>
-    """, unsafe_allow_html=True)
+history_fragment()
 
 
 # =====================================================
@@ -1195,9 +1569,7 @@ with st.container(border=True):
 
         st.markdown("""
         - **ESP32** — Mikrokontroler
-        - **DHT22** — Suhu dan kelembapan udara
-        - **BH1750** — Intensitas cahaya
-        - **Soil Moisture** — Kelembapan tanah
+        - **BME280** — Suhu, kelembapan, dan tekanan udara
         - **Tipping Bucket** — Curah hujan
         - **Anemometer** — Kecepatan angin
         """)
