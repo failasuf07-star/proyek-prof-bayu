@@ -14,8 +14,8 @@ except ImportError:
 # 1. KONFIGURASI WIFI DAN THINGSPEAK
 # ==========================================
 
-SSID = "Family 5"
-PASSWORD = "5limaanggota"
+SSID = "Samsung S25"
+PASSWORD = "12345678"
 
 CHANNEL_ID = 3601639
 WRITE_API_KEY = "LTQ7CMLPTNPA81QQ"

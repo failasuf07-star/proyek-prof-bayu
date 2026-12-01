@@ -1,1 +1,3 @@
 /venv
+# Backup firmware ESP32
+*.bin
