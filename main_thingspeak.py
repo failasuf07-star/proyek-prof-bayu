@@ -14,7 +14,7 @@ except ImportError:
 # 1. KONFIGURASI WIFI DAN THINGSPEAK
 # ==========================================
 
-SSID = "Samsung S25"
+SSID = "pororo2"
 PASSWORD = "12345678"
 
 CHANNEL_ID = 3601639
