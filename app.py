@@ -20,7 +20,6 @@ st.set_page_config(
 
 LAT = -8.1708
 LON = 113.7156
-BMKG_CODE = "35.09.21.1002"
 TZ = "Asia/Jakarta"
 
 
@@ -733,192 +732,10 @@ def get_sensor_values(data):
             "value": format_sensor(data.get("field6"), 0),
             "unit": "kali",
             "device": "Ombrometer (Tipping Bucket)"
-        }
+        },
+        "Intensitas Cahaya": {"icon": "☀️", "value": format_sensor(data.get("field7")), "unit": "lux", "device": "Sensor cahaya"},
+        "Kelembapan Tanah": {"icon": "🌱", "value": format_sensor(data.get("field8")), "unit": "%", "device": "Sensor kelembapan tanah (indeks terkalibrasi)"}
     }
-
-
-# =====================================================
-# 5. MENGAMBIL DATA BMKG
-# =====================================================
-
-@st.cache_data(ttl=900, show_spinner=False)
-def get_bmkg():
-
-    url = "https://api.bmkg.go.id/publik/prakiraan-cuaca"
-
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 "
-            "(compatible; EnvironmentalMonitoringSystem/1.0)"
-        ),
-        "Accept": "application/json"
-    }
-
-    try:
-        response = requests.get(
-            url,
-            params={"adm4": BMKG_CODE},
-            headers=headers,
-            timeout=20
-        )
-
-        if response.status_code == 403:
-            return {
-                "_error": "Akses ke API BMKG ditolak (403 Forbidden)."
-            }, []
-
-        response.raise_for_status()
-        data = response.json()
-
-        if not isinstance(data, dict):
-            return {"_error": "Format data BMKG tidak sesuai."}, []
-
-        forecasts = []
-
-        def extract(obj):
-            if isinstance(obj, dict):
-                if "local_datetime" in obj and "t" in obj:
-                    forecasts.append(obj)
-
-                for value in obj.values():
-                    extract(value)
-
-            elif isinstance(obj, list):
-                for item in obj:
-                    extract(item)
-
-        extract(data)
-
-        forecasts.sort(
-            key=lambda x: x.get("local_datetime", "")
-        )
-
-        if not forecasts:
-            return {
-                "_error": "Data prakiraan BMKG belum ditemukan."
-            }, []
-
-        return data, forecasts
-
-    except requests.exceptions.Timeout:
-        return {"_error": "Koneksi ke BMKG mengalami timeout."}, []
-
-    except requests.exceptions.HTTPError:
-        return {
-            "_error": f"Server BMKG memberikan respons HTTP {response.status_code}."
-        }, []
-
-    except requests.exceptions.RequestException:
-        return {
-            "_error": "Tidak dapat terhubung ke server BMKG."
-        }, []
-
-    except ValueError:
-        return {"_error": "Respons BMKG bukan JSON yang valid."}, []
-
-    except Exception:
-        return {
-            "_error": "Terjadi kesalahan saat mengolah data BMKG."
-        }, []
-
-
-def nearest_forecast(forecasts):
-
-    now = datetime.now(ZoneInfo(TZ))
-    valid = []
-
-    for item in forecasts:
-        try:
-            dt = datetime.fromisoformat(item["local_datetime"])
-
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=ZoneInfo(TZ))
-
-            valid.append((dt, item))
-
-        except (ValueError, TypeError, KeyError):
-            continue
-
-    if not valid:
-        return None
-
-    future = [item for item in valid if item[0] >= now]
-
-    if future:
-        return min(future, key=lambda x: x[0])[1]
-
-    return max(valid, key=lambda x: x[0])[1]
-
-
-# =====================================================
-# 6. MENGAMBIL DATA OPEN-METEO
-# =====================================================
-
-@st.cache_data(ttl=900, show_spinner=False)
-def get_online_weather():
-
-    url = "https://api.open-meteo.com/v1/forecast"
-
-    params = {
-        "latitude": LAT,
-        "longitude": LON,
-        "current": (
-            "temperature_2m,"
-            "relative_humidity_2m,"
-            "precipitation,"
-            "weather_code,"
-            "wind_speed_10m,"
-            "wind_direction_10m"
-        ),
-        "timezone": TZ,
-        "wind_speed_unit": "kmh"
-    }
-
-    response = requests.get(
-        url,
-        params=params,
-        timeout=20
-    )
-
-    response.raise_for_status()
-
-    return response.json()
-
-
-# =====================================================
-# 7. DESKRIPSI CUACA
-# =====================================================
-
-def weather_description(code):
-
-    descriptions = {
-        0: "Cerah",
-        1: "Cerah Berawan",
-        2: "Berawan Sebagian",
-        3: "Berawan",
-        45: "Kabut",
-        48: "Kabut Tebal",
-        51: "Gerimis Ringan",
-        53: "Gerimis Sedang",
-        55: "Gerimis Lebat",
-        61: "Hujan Ringan",
-        63: "Hujan Sedang",
-        65: "Hujan Lebat",
-        80: "Hujan Lokal",
-        81: "Hujan Lokal Sedang",
-        82: "Hujan Lokal Lebat",
-        95: "Badai Petir"
-    }
-
-    try:
-        code = int(code)
-    except (ValueError, TypeError):
-        return "Kondisi Cuaca Tidak Diketahui"
-
-    return descriptions.get(
-        code,
-        "Kondisi Cuaca Tidak Diketahui"
-    )
 
 
 # =====================================================
@@ -930,7 +747,7 @@ now = datetime.now(ZoneInfo(TZ))
 st.markdown(f"""
 <div class="hero">
     <h1>🌿 SISTEM PEMANTAUAN CUACA</h1>
-    <p>Integrated IoT Sensor & Weather Information Dashboard</p>
+    <p>Integrated IoT Sensor & Plant Monitoring Dashboard</p>
     <p>📍 Sumbersari, Kecamatan Sumbersari, Jember, Jawa Timur</p>
     <p>🕒 {now.strftime("%d %B %Y | %H:%M:%S WIB")}</p>
 </div>
@@ -947,46 +764,10 @@ with refresh_col2:
     if st.button("🔄 REFRESH DATA", use_container_width=True):
 
         get_thingspeak.clear()
-        get_bmkg.clear()
-        get_online_weather.clear()
 
         st.rerun()
 
 
-# =====================================================
-# 10. PENGAMBILAN DATA ONLINE
-# =====================================================
-
-try:
-    bmkg_data, bmkg_forecasts = get_bmkg()
-
-    if bmkg_data and not bmkg_data.get("_error"):
-        bmkg_current = nearest_forecast(bmkg_forecasts)
-        bmkg_error = None
-    else:
-        bmkg_current = None
-        bmkg_error = (
-            bmkg_data.get("_error", "Data BMKG tidak tersedia.")
-            if bmkg_data else "Data BMKG tidak tersedia."
-        )
-
-except Exception:
-    bmkg_current = None
-    bmkg_error = "Terjadi kesalahan saat mengambil data BMKG."
-
-
-try:
-    online_data = get_online_weather()
-    online_current = online_data.get("current", {})
-    online_error = None
-
-except Exception:
-    online_data = None
-    online_current = {}
-    online_error = "Tidak dapat terhubung ke Open-Meteo."
-
-
-#
 # =====================================================
 # 11. LOCAL IoT MONITORING - REAL TIME
 # =====================================================
@@ -1078,206 +859,7 @@ def show_local_iot():
 
 show_local_iot()
 
-
 # =====================================================
-# 12. BMKG WEATHER INFORMATION
-# =====================================================
-
-with st.container(key="bmkg-card"):
-
-    monitoring_header(
-        "🌦️ INFORMASI CUACA BMKG",
-        "Informasi cuaca wilayah Sumbersari, Kabupaten Jember berdasarkan data BMKG",
-        "bmkg-header"
-    )
-
-    if bmkg_current:
-
-        show_status(
-            "DATA BMKG BERHASIL DIMUAT",
-            "status-success"
-        )
-
-        bmkg_cols = st.columns(3, gap="medium")
-
-        bmkg_values = [
-            (
-                "🌤️",
-                "Kondisi Cuaca",
-                display_value(bmkg_current.get("weather_desc")),
-                ""
-            ),
-            (
-                "🌡️",
-                "Suhu Udara",
-                display_value(bmkg_current.get("t")),
-                "°C"
-            ),
-            (
-                "💧",
-                "Kelembapan Udara",
-                display_value(bmkg_current.get("hu")),
-                "%"
-            ),
-            (
-                "🌬️",
-                "Kecepatan Angin",
-                display_value(bmkg_current.get("ws")),
-                "km/jam"
-            ),
-            (
-                "🧭",
-                "Arah Angin",
-                display_value(bmkg_current.get("wd")),
-                ""
-            )
-        ]
-
-        for i, (icon, name, value, unit) in enumerate(bmkg_values):
-            with bmkg_cols[i % 3]:
-                weather_card(
-                    icon,
-                    name,
-                    value,
-                    unit,
-                    "#2879ad",
-                    "BMKG"
-                )
-
-        st.caption(
-            "Waktu prakiraan: "
-            + str(bmkg_current.get("local_datetime", "-"))
-        )
-
-    else:
-
-        show_status(
-            "DATA SEMENTARA TIDAK TERSEDIA",
-            "status-error"
-        )
-
-        st.markdown(f"""
-        <div class="error-box">
-            <h4>⚠️ Koneksi BMKG belum berhasil</h4>
-            <div>{bmkg_error or "Data BMKG belum tersedia."}</div>
-            <div style="font-size:13px;margin-top:10px;">
-                Silakan coba perbarui data beberapa saat lagi.
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
-
-    st.markdown("""
-    <div class="notice-box">
-        ℹ️ Data BMKG merupakan prakiraan cuaca pada waktu
-        terdekat yang tersedia berdasarkan kode wilayah sumbersari.
-        <br><br>
-        Sumber: <b>BMKG - Badan Meteorologi, Klimatologi,
-        dan Geofisika.</b>
-    </div>
-    """, unsafe_allow_html=True)
-
-
-# =====================================================
-# 13. ELECTRONIC DEVICE WEATHER - OPEN-METEO
-# =====================================================
-
-with st.container(key="openmeteo-card"):
-
-    monitoring_header(
-        "📱 APLIKASI CUACA PERANGKAT ELEKTRONIK",
-        "Informasi cuaca online wilayah Sumbersari, Jember melalui Open-Meteo API",
-        "openmeteo-header"
-    )
-
-    if online_data:
-
-        show_status(
-            "DATA ONLINE BERHASIL DIMUAT",
-            "status-success"
-        )
-
-        online_cols = st.columns(3, gap="medium")
-
-        code = online_current.get("weather_code", -1)
-
-        online_values = [
-            (
-                "🌤️",
-                "Kondisi Cuaca",
-                weather_description(code),
-                ""
-            ),
-            (
-                "🌡️",
-                "Suhu Udara",
-                display_value(online_current.get("temperature_2m")),
-                "°C"
-            ),
-            (
-                "💧",
-                "Kelembapan Udara",
-                display_value(online_current.get("relative_humidity_2m")),
-                "%"
-            ),
-            (
-                "🌧️",
-                "Curah Hujan",
-                display_value(online_current.get("precipitation")),
-                "mm"
-            ),
-            (
-                "🌬️",
-                "Kecepatan Angin",
-                display_value(online_current.get("wind_speed_10m")),
-                "km/jam"
-            ),
-            (
-                "🧭",
-                "Arah Angin",
-                display_value(online_current.get("wind_direction_10m")),
-                "°"
-            )
-        ]
-
-        for i, (icon, name, value, unit) in enumerate(online_values):
-            with online_cols[i % 3]:
-                weather_card(
-                    icon,
-                    name,
-                    value,
-                    unit,
-                    "#7353a6",
-                    "Open-Meteo"
-                )
-
-        st.caption(
-            "Waktu data: "
-            + str(online_current.get("time", "-"))
-        )
-
-    else:
-
-        show_status(
-            "DATA ONLINE TIDAK TERSEDIA",
-            "status-error"
-        )
-
-        st.warning(
-            online_error or "Data Open-Meteo belum tersedia."
-        )
-
-    st.markdown("""
-    <div class="notice-box">
-        ℹ️ Open-Meteo menyediakan informasi cuaca berbasis model
-        untuk wilayah Sumbersari, Jember. 
-    </div>
-    """, unsafe_allow_html=True)
-
-
-# =====================================================
-# 14. SYSTEM INFORMATION
-# =====================================================
-
 with st.container(border=True):
 
     st.markdown("""
@@ -1306,29 +888,11 @@ with st.container(border=True):
         """)
 
     with col2:
-        st.markdown("### 🌦️ BMKG WEATHER SYSTEM")
-        st.caption("WEATHER API")
-
-        st.markdown("""
-        - **Sumber:** API resmi BMKG
-        - **Kode wilayah:** 35.09.21.1002
-        - **Jenis data:** Prakiraan cuaca
-        - **Lokasi:** Sumbersari, Jember
-        - **Cache aplikasi:** 15 menit
-        """)
-
+        st.markdown("### 🌱 PLANT MONITORING")
+        st.markdown("- Sensor cahaya — Field 7 (lux)\n- Sensor kelembapan tanah — Field 8 (%)")
     with col3:
-        st.markdown("### 📱 OPEN-METEO SYSTEM")
-        st.caption("ONLINE WEATHER")
-
-        st.markdown("""
-        - **Sumber:** Open-Meteo API
-        - **Jenis data:** Cuaca berbasis model
-        - **Lokasi:** Sumbersari, Jember
-        - **Latitude:** -8.1708
-        - **Longitude:** 113.7156
-        - **Cache aplikasi:** 15 menit
-        """)
+        st.markdown("### ☁️ SISTEM IoT")
+        st.markdown("- Sumber data: ThingSpeak\n- Pembaruan otomatis: 20 detik\n- Platform: Streamlit")
 
 # =====================================================
 # 16. FOOTER
@@ -1342,6 +906,6 @@ st.markdown("""
     <br>
     Sumbersari - Jember, Jawa Timur
     <br>
-    Integrated Local IoT, BMKG & Open-Meteo
+    Integrated Local IoT & Plant Monitoring
 </div>
 """, unsafe_allow_html=True)

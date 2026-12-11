@@ -1,3 +1,14 @@
 /venv
 # Backup firmware ESP32
 *.bin
+# Cadangan website
+app_backup.py
+
+# Keamanan konfigurasi
+.streamlit/secrets.toml
+config.py
+.env
+
+# Cache Python
+__pycache__/
+*.pyc
