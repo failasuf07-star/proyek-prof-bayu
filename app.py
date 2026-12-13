@@ -2,8 +2,10 @@
 import streamlit as st
 import requests
 import base64
+from html import escape
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+import pandas as pd
 from zoneinfo import ZoneInfo
 
 
@@ -115,6 +117,7 @@ h1, h2, h3, h4, h5 {
 
 /* Masing-masing container mempunyai class unik */
 
+.st-key-etp-card,
 .st-key-iot-card,
 .st-key-bmkg-card,
 .st-key-openmeteo-card {
@@ -515,13 +518,25 @@ h1, h2, h3, h4, h5 {
         padding: 15px !important;
     }
 
-    .st-key-iot-card,
+    .st-key-etp-card,
+.st-key-iot-card,
     .st-key-bmkg-card,
     .st-key-openmeteo-card {
         padding: 13px !important;
         border-radius: 17px !important;
     }
 }
+
+
+/* ETp: tema terang yang konsisten dengan kartu IoT */
+.st-key-etp-card .etp-meta { color:#496759; font-size:13px; margin:4px 0 18px; }
+.st-key-etp-card [data-testid="stExpander"] details,
+.st-key-etp-card [data-testid="stExpander"] summary,
+.st-key-etp-card [data-testid="stExpanderDetails"] { background:#ffffff !important; color:#234b33 !important; }
+.st-key-etp-card [data-testid="stExpander"] summary { background:#edf6ef !important; padding:12px 16px !important; }
+.st-key-etp-card [data-testid="stExpander"] summary * { color:#234b33 !important; }
+.st-key-etp-card [data-testid="stExpander"] { border:1px solid #dfeae2 !important; }
+.st-key-etp-card .weather-card { min-height:145px !important; }
 
 </style>
 """, unsafe_allow_html=True)
@@ -733,9 +748,211 @@ def get_sensor_values(data):
             "unit": "kali",
             "device": "Ombrometer (Tipping Bucket)"
         },
-        "Intensitas Cahaya": {"icon": "☀️", "value": format_sensor(data.get("field7")), "unit": "lux", "device": "Sensor cahaya"},
-        "Kelembapan Tanah": {"icon": "🌱", "value": format_sensor(data.get("field8")), "unit": "%", "device": "Sensor kelembapan tanah (indeks terkalibrasi)"}
+        "Intensitas Cahaya": {"icon": "☀️", "value": format_sensor(data.get("field8"), 1), "unit": "%", "device": "LDR (cahaya relatif, bukan lux)"},
+        "Kelembapan Tanah": {"icon": "🌱", "value": format_sensor(data.get("field7"), 1), "unit": "ADC", "device": "Soil moisture (belum dikalibrasi)"}
     }
+
+
+# =====================================================
+# 7. EVAPOTRANSPIRASI POTENSIAL - ROMANENKO
+# =====================================================
+# Samsuar, Mubarak & Lestari (2022), Jurnal Agritechno 15(2), 144.
+# Kebijakan kualitas data aplikasi: satu jam valid jika >= 90 sampel
+# berpasangan (50% dari 180 sampel/jam pada interval 20 detik).
+# Hari lengkap jika seluruh 24 jam valid. Hari berjalan bersifat sementara.
+ETP_MIN_SAMPLES_HOUR = 90
+
+
+def romanenko(t_mean, rh_mean):
+    return 0.00018 * (25 + t_mean) ** 2 * (100 - rh_mean)
+
+
+def summarize_etp(feeds, day):
+    tz = ZoneInfo(TZ)
+    hours = {}
+    seen = set()
+    for row in feeds:
+        try:
+            stamp = datetime.fromisoformat(row['created_at'].replace('Z', '+00:00')).astimezone(tz)
+            t = float(row['field1'])
+            rh = float(row['field2'])
+            if stamp.date() != day or not (-40 <= t <= 85 and 0 <= rh <= 100):
+                continue
+            if stamp in seen:
+                continue
+            seen.add(stamp)
+            hours.setdefault(stamp.hour, []).append((t, rh))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    valid = [values for values in hours.values() if len(values) >= ETP_MIN_SAMPLES_HOUR]
+    if not valid:
+        return dict(t=None, rh=None, etp=None, hours=0, samples=len(seen))
+    # Bobot sama untuk setiap jam agar frekuensi kirim tidak membiaskan rata-rata.
+    t = sum(sum(x[0] for x in v) / len(v) for v in valid) / len(valid)
+    rh = sum(sum(x[1] for x in v) / len(v) for v in valid) / len(valid)
+    return dict(t=t, rh=rh, etp=romanenko(t, rh), hours=len(valid), samples=len(seen))
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def get_etp_day(day_iso):
+    try:
+        tz = ZoneInfo(TZ)
+        day = datetime.fromisoformat(day_iso).date()
+        start = datetime.combine(day, datetime.min.time(), tzinfo=tz)
+        end = min(start + timedelta(days=1), datetime.now(tz))
+        url = f"https://api.thingspeak.com/channels/{st.secrets['THINGSPEAK_CHANNEL_ID']}/feeds.json"
+        params = {'api_key': st.secrets['THINGSPEAK_READ_API_KEY'], 'results': 8000,
+                  'start': start.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M:%S'),
+                  'end': end.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')}
+        response = requests.get(url, params=params, timeout=30)
+        response.raise_for_status()
+        feeds = response.json()['feeds']
+        if not isinstance(feeds, list) or len(feeds) >= 8000:
+            return None, 'Riwayat tidak lengkap atau mencapai batas API.'
+        return summarize_etp(feeds, day), None
+    except requests.Timeout:
+        return None, 'Riwayat ThingSpeak: waktu tunggu habis.'
+    except requests.HTTPError as exc:
+        return None, f'Riwayat ThingSpeak: HTTP {exc.response.status_code}.' if exc.response is not None else 'Riwayat ThingSpeak: HTTP gagal.'
+    except requests.RequestException:
+        return None, 'Riwayat ThingSpeak: koneksi jaringan gagal.'
+    except Exception:
+        return None, 'Riwayat ThingSpeak: konfigurasi atau format data tidak valid.'
+
+
+@st.fragment(run_every='20s')
+def show_evapotranspirasi():
+    today = datetime.now(ZoneInfo(TZ)).date()
+    with st.container(key='etp-card'):
+        monitoring_header('🌿 ANALISIS EVAPOTRANSPIRASI',
+                          'Metode Romanenko • Data suhu dan kelembapan AWS lokal', 'iot-header')
+        result, error = get_etp_day(today.isoformat())
+        r = result or dict(t=None, rh=None, etp=None, hours=0, samples=0)
+        label = 'Estimasi sementara hari ini'
+        note = f"{today:%d-%m-%Y} WIB | {r['hours']}/24 jam valid | {r['samples']} sampel berpasangan."
+        if r['etp'] is None:
+            # Fallback transparan: pembacaan terakhir hanya ilustrasi laju harian,
+            # bukan hasil rata-rata harian dan tidak masuk grafik riwayat.
+            data, stamp, latest_error = get_thingspeak()
+            try:
+                t, rh = float(data['field1']), float(data['field2'])
+                if not stamp or stamp.date() != today or not (-40 <= t <= 85 and 0 <= rh <= 100):
+                    raise ValueError('invalid reading')
+                r = dict(r, t=t, rh=rh, etp=romanenko(t, rh))
+                label = 'Estimasi dari data terakhir'
+                note += f" Menggunakan sampel {stamp:%H:%M:%S} WIB; bukan rata-rata harian."
+            except (KeyError, ValueError, TypeError):
+                label = 'Data ETp belum cukup'
+        st.markdown(f'<div class="etp-meta">{label} · {note}</div>', unsafe_allow_html=True)
+        cols = st.columns(2, gap='medium')
+        cards = [
+            ('💧', 'Evapotranspirasi Potensial', r['etp'], 'mm/hari'),
+            ('🌱', 'Kehilangan Air Potensial', r['etp'], 'L/m²/hari'),
+            ('🌡️', 'Suhu Udara (input ETp)', r['t'], '°C'),
+            ('💨', 'Kelembapan Udara (input ETp)', r['rh'], '%'),
+        ]
+        for i, (icon, title, value, unit) in enumerate(cards):
+            with cols[i % 2]:
+                weather_card(icon, title, format_sensor(value), unit, '#29945e', 'AWS / Romanenko')
+        message = error or ('Data hari berjalan belum mewakili satu hari penuh.' if r['hours'] < 24 else 'Seluruh 24 jam memenuhi kriteria aplikasi; hari berjalan masih sementara.')
+        st.markdown(f'<div class="notice-box"><b>Informasi:</b> {message} ETp bukan kebutuhan irigasi aktual.</div>', unsafe_allow_html=True)
+        with st.expander('📈 Riwayat ETp · 7 hari terakhir', expanded=False):
+            if st.checkbox('Muat riwayat harian', key='etp_history'):
+                rows = []
+                for offset in range(7, 0, -1):
+                    day = today - timedelta(days=offset)
+                    hist, err = get_etp_day(day.isoformat())
+                    rows.append({'Tanggal': day.isoformat(), 'ETp (mm/hari)': hist['etp'] if hist and hist['hours'] == 24 else None,
+                                 'Jam valid': hist['hours'] if hist else None,
+                                 'Status': err or ('Lengkap' if hist and hist['hours'] == 24 else 'Data tidak lengkap')})
+                frame = pd.DataFrame(rows)
+                if frame['ETp (mm/hari)'].notna().any():
+                    st.bar_chart(frame.set_index('Tanggal')['ETp (mm/hari)'])
+                else:
+                    st.markdown('Belum ada hari dengan 24 jam valid.')
+                st.dataframe(frame, hide_index=True, use_container_width=True)
+        with st.expander('📚 Rumus dan referensi', expanded=False):
+            st.latex(r'ET_p=0.00018(25+T_{mean})^2(100-RH)')
+            st.markdown('Tmean: suhu rata-rata (°C). RH: kelembapan relatif rata-rata (%). '
+                        'Satu mm setara 1 L/m². Kriteria aplikasi: minimal 90 sampel berpasangan per jam; '
+                        'rata-rata antarjam berbobot sama dan 24 jam valid untuk riwayat harian.')
+            st.markdown('Samsuar, Mubarak & Lestari (2022), Jurnal Agritechno 15(2), 141–148, hlm. 144. '
+                        '[DOI: 10.20956/at.vi.935](https://doi.org/10.20956/at.vi.935).')
+
+
+# =====================================================
+# PRAKIRAAN CUACA BMKG (bukan observasi AWS)
+# =====================================================
+BMKG_CODE = "35.09.21.1002"
+BMKG_URL = f"https://www.bmkg.go.id/publik/cuaca/{BMKG_CODE}"
+
+
+def select_bmkg_forecast(payload, now):
+    slots = []
+    for group in payload["data"][0]["cuaca"]:
+        for item in group:
+            try:
+                stamp = datetime.fromisoformat(item["utc_datetime"].replace("Z", "+00:00"))
+                if stamp.tzinfo is None:
+                    stamp = stamp.replace(tzinfo=timezone.utc)
+                slots.append((stamp, item))
+            except (ValueError, TypeError, KeyError, AttributeError):
+                continue
+    if not slots:
+        raise ValueError("No forecast")
+    stamp, item = min(slots, key=lambda pair: abs((pair[0] - now).total_seconds()))
+    if abs((stamp - now).total_seconds()) > 3 * 3600:
+        raise ValueError("No nearby forecast")
+    return item, stamp.astimezone(ZoneInfo(TZ))
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def get_bmkg():
+    try:
+        response = requests.get(BMKG_URL, timeout=10, headers={"Accept": "application/json"})
+        response.raise_for_status()
+        return select_bmkg_forecast(response.json(), datetime.now(timezone.utc)) + (None,)
+    except requests.RequestException:
+        return {}, None, "Koneksi API BMKG belum berhasil."
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return {}, None, "Prakiraan BMKG untuk waktu terdekat belum tersedia."
+
+
+def bmkg_text(value):
+    return escape(str(value)) if value is not None and value != "" else "-"
+
+
+def bmkg_wind(value):
+    try:
+        return format_sensor(float(value) / 3.6, 2)
+    except (ValueError, TypeError):
+        return "-"
+
+
+@st.fragment(run_every="60s")
+def show_bmkg():
+    data, stamp, error = get_bmkg()
+    with st.container(key="bmkg-card"):
+        monitoring_header("🌦️ PRAKIRAAN CUACA BMKG",
+                          "Sumbersari, Jember • Prakiraan waktu terdekat, bukan pengamatan sensor", "bmkg-header")
+        if stamp:
+            st.markdown(f'<div class="etp-meta">Waktu prakiraan: {stamp:%d-%m-%Y | %H:%M} WIB</div>', unsafe_allow_html=True)
+        cards = [
+            ("🌡️", "Suhu Udara", format_sensor(data.get("t"), 1), "°C"),
+            ("💧", "Kelembapan Udara", format_sensor(data.get("hu"), 0), "%"),
+            ("🌬️", "Kecepatan Angin", bmkg_wind(data.get("ws")), "m/s"),
+            ("🧭", "Arah Datang Angin", bmkg_text(data.get("wd")), ""),
+            ("☁️", "Tutupan Awan", format_sensor(data.get("tcc"), 0), "%"),
+            ("👁️", "Jarak Pandang", bmkg_text(data.get("vs_text")), ""),
+        ]
+        cols = st.columns(3, gap="medium")
+        for i, (icon, name, value, unit) in enumerate(cards):
+            with cols[i % 3]:
+                weather_card(icon, name, value, unit, "#3988bd", "BMKG")
+        msg = error or ("Kondisi cuaca: " + bmkg_text(data.get("weather_desc")))
+        st.markdown(f'<div class="notice-box"><b>Informasi:</b> {msg} Data ini merupakan prakiraan, bukan pengukuran AWS.</div>', unsafe_allow_html=True)
+        st.markdown("Sumber: [BMKG – Badan Meteorologi, Klimatologi, dan Geofisika](https://www.bmkg.go.id/cuaca/prakiraan-cuaca/35.09.21.1002).")
+        st.caption("Prakiraan diperiksa setiap 10 menit melalui cache aplikasi; waktu produksi mengikuti BMKG. Angin dikonversi dari km/jam ke m/s.")
 
 
 # =====================================================
@@ -764,6 +981,8 @@ with refresh_col2:
     if st.button("🔄 REFRESH DATA", use_container_width=True):
 
         get_thingspeak.clear()
+        get_etp_day.clear()
+        get_bmkg.clear()
 
         st.rerun()
 
@@ -858,6 +1077,8 @@ def show_local_iot():
 
 
 show_local_iot()
+show_evapotranspirasi()
+show_bmkg()
 
 # =====================================================
 with st.container(border=True):
@@ -889,10 +1110,10 @@ with st.container(border=True):
 
     with col2:
         st.markdown("### 🌱 PLANT MONITORING")
-        st.markdown("- Sensor cahaya — Field 7 (lux)\n- Sensor kelembapan tanah — Field 8 (%)")
+        st.markdown("- Sensor cahaya LDR — Field 8 (persen relatif, bukan lux)\n- Sensor kelembapan tanah — Field 7 (ADC mentah)")
     with col3:
         st.markdown("### ☁️ SISTEM IoT")
-        st.markdown("- Sumber data: ThingSpeak\n- Pembaruan otomatis: 20 detik\n- Platform: Streamlit")
+        st.markdown("- Sumber data: ThingSpeak dan prakiraan BMKG\n- Pembaruan otomatis AWS: 20 detik\n- Platform: Streamlit")
 
 # =====================================================
 # 16. FOOTER

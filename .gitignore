@@ -12,3 +12,9 @@ config.py
 # Cache Python
 __pycache__/
 *.pyc
+# Virtual environment tambahan
+.venv/
+
+# Cadangan coding sensor
+app_sebelum_revisi_sensor.py
+main_aws_sebelum_revisi.pybackup_main_esp32.py
